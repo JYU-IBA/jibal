@@ -237,6 +237,8 @@ int jibal_gsto_load_all(jibal_gsto *workspace);
  * SI; caller frees). Neither changes the workspace or the file. */
 const gsto_file_t *jibal_gsto_favourite_file(const jibal_gsto *workspace, gsto_stopping_type type, int Z1, int Z2);
 int jibal_gsto_file_read_combination(const gsto_file_t *file, int Z1, int Z2, double **em, double **data);
+int jibal_gsto_file_read_combinations(const gsto_file_t *file, size_t n, const int *Z1, const int *Z2, double **em,
+                                      double **data); /* One pass, data[n] */
 
 
 

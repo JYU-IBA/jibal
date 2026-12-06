@@ -777,14 +777,17 @@ const gsto_file_t *jibal_gsto_favourite_file(const jibal_gsto *workspace, gsto_s
     return NULL;
 }
 
-int jibal_gsto_file_read_combination(const gsto_file_t *file, int Z1, int Z2, double **em, double **data) {
-    if(!em || !data) {
+int jibal_gsto_file_read_combinations(const gsto_file_t *file, size_t n, const int *Z1, const int *Z2, double **em,
+                                      double **data) {
+    if(!em || !data || !Z1 || !Z2) {
         return 0;
     }
     *em = NULL;
-    *data = NULL;
-    if(!file || !jibal_gsto_file_has_combination(file, Z1, Z2)) {
-        return 0;
+    for(size_t k = 0; k < n; k++) {
+        data[k] = NULL;
+        if(!file || !jibal_gsto_file_has_combination(file, Z1[k], Z2[k])) {
+            return 0;
+        }
     }
     gsto_file_t f; /* Read afresh as by jibal_gsto_load(), the shared file is not changed */
     memset(&f, 0, sizeof(gsto_file_t));
@@ -795,24 +798,54 @@ int jibal_gsto_file_read_combination(const gsto_file_t *file, int Z1, int Z2, do
     if(!f.fp) {
         return 0;
     }
-    int ok = gsto_read_headers(&f) && f.xpoints > 0;
+    size_t *order = malloc(sizeof(size_t) * (n ? n : 1)); /* By position in the file, one pass */
+    int ok = order && gsto_read_headers(&f) && f.xpoints > 0;
     double *x = ok ? jibal_gsto_em_table(&f) : NULL;
-    double *y = x ? calloc(f.xpoints, sizeof(double)) : NULL;
-    ok = y && gsto_read_values(&f, jibal_gsto_file_get_data_index(&f, Z1, Z2), y);
+    ok = x != NULL;
+    for(size_t k = 0; ok && k < n; k++) {
+        size_t j = k, i_k = jibal_gsto_file_get_data_index(&f, Z1[k], Z2[k]);
+        while(j > 0 && jibal_gsto_file_get_data_index(&f, Z1[order[j - 1]], Z2[order[j - 1]]) > i_k) {
+            order[j] = order[j - 1];
+            j--;
+        }
+        order[j] = k;
+    }
+    size_t next = 0;
+    for(size_t j = 0; ok && j < n; j++) {
+        size_t k = order[j], i_k = jibal_gsto_file_get_data_index(&f, Z1[k], Z2[k]);
+        data[k] = calloc(f.xpoints, sizeof(double));
+        if(!data[k]) {
+            ok = 0;
+        } else if(j > 0 && i_k + 1 == next) { /* The same combination again */
+            memcpy(data[k], data[order[j - 1]], sizeof(double) * f.xpoints);
+        } else {
+            ok = gsto_read_values(&f, i_k - next, data[k]);
+            next = i_k + 1;
+        }
+    }
     fclose(f.fp);
     free(f.source);
+    free(order);
+    for(size_t k = 0; ok && k < n; k++) {
+        double factor = gsto_SI_factor(&f, Z1[k], Z2[k]);
+        for(size_t i = 0; i < f.xpoints; i++) {
+            data[k][i] *= factor;
+        }
+    }
     if(!ok) {
         free(x);
-        free(y);
+        for(size_t k = 0; k < n; k++) {
+            free(data[k]);
+            data[k] = NULL;
+        }
         return 0;
     }
-    double factor = gsto_SI_factor(&f, Z1, Z2);
-    for(size_t i = 0; i < f.xpoints; i++) {
-        y[i] *= factor;
-    }
     *em = x;
-    *data = y;
     return 1;
+}
+
+int jibal_gsto_file_read_combination(const gsto_file_t *file, int Z1, int Z2, double **em, double **data) {
+    return jibal_gsto_file_read_combinations(file, 1, &Z1, &Z2, em, data);
 }
 
 
