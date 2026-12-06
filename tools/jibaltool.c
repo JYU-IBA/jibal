@@ -334,7 +334,7 @@ int print_units(jibaltool_global *global, int argc, char **argv) {
 int print_cs(jibaltool_global *global, int argc, char **argv) {
     jibal *jibal = global->jibal;
     if(argc < 4) {
-        fprintf(stderr, "Usage: jibaltool cs <incident ion> <target> <energy> <angle>\n\nTarget can be an isotope, element or compound.\nExample: jibaltool cs 4He Si 170deg 2MeV\n");
+        fprintf(stderr, "Usage: jibaltool cs <incident ion> <target> <angle> <energy>\n\nTarget can be an isotope, element or compound.\nExample: jibaltool cs 4He Si 170deg 2MeV\n");
         return EXIT_FAILURE;
     }
     const jibal_isotope *incident = jibal_isotope_find(jibal->isotopes, argv[0], 0, 0);
