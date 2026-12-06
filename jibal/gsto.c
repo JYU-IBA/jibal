@@ -181,33 +181,74 @@ int jibal_gsto_assign_range(jibal_gsto *workspace, int Z1_min, int Z1_max, int Z
     return 1;
 }
 
-int jibal_gsto_load_binary_file(jibal_gsto *workspace, gsto_file_t *file) {
-    int Z1, Z2;
-#ifdef DEBUG
-    fprintf(stderr, "Loading binary data.\n");
-#endif
-    for (Z1=file->Z1_min; Z1<=file->Z1_max; Z1++) {
-        for (Z2=file->Z2_min; Z2<=file->Z2_max; Z2++) {
-            if (file == jibal_gsto_get_assigned_file(workspace, file->type, Z1, Z2)) { /* OK */
-                double *data = jibal_gsto_file_allocate_data(file, Z1, Z2);
-                if(!data) {
-                    file->valid = FALSE; /* Not really */
-                    return 0;
-                }
-                size_t n = fread(data, sizeof(double), file->xpoints, file->fp);
-                if(n != file->xpoints) {
-                    file->valid=FALSE;
-                    return 0;
-                }
-            } else {
-                if(fseek(file->fp, sizeof(double)*file->xpoints, SEEK_CUR)) {
-                    file->valid=FALSE;
-                    return 0;
-                }
+static double gsto_SI_factor(const gsto_file_t *file, int Z1, int Z2) { /* From the units of the data to SI */
+    if(file->stounit == GSTO_STO_UNIT_EV15CM2) {
+        return C_EV_TFU;
+    }
+    if(file->straggunit == GSTO_STRAGG_UNIT_BOHR) {
+        return jibal_stragg_bohr(Z1, Z2);
+    }
+    return 1.0;
+}
+
+static int gsto_read_values(gsto_file_t *file, size_t skip, double *out) { /* Skips skip combinations, reads one */
+    if(file->data_format == GSTO_DF_DOUBLE) {
+        return fseek(file->fp, (long)(sizeof(double) * file->xpoints * skip), SEEK_CUR) == 0 &&
+               fread(out, sizeof(double), file->xpoints, file->fp) == file->xpoints;
+    }
+    char *line = NULL;
+    size_t line_size = 0;
+    size_t skip_lines = skip * file->xpoints, i = 0;
+    int ok = 1;
+    while(i < file->xpoints) {
+        if(getline(&line, &line_size, file->fp) <= 0) {
+            fprintf(stderr, "ERROR: File %s ended prematurely when reading stopping point %zu/%zu.\n", file->filename,
+                    i + 1, file->xpoints);
+            ok = 0;
+            break;
+        }
+        file->lineno++;
+        if(*line == '#') { /* Comments are allowed */
+            continue;
+        }
+        if(skip_lines) {
+            skip_lines--;
+            continue;
+        }
+        line[strcspn(line, "\r\n")] = 0;
+        char *end;
+        out[i] = strtod(line, &end);
+        if(end != line + strlen(line)) {
+            fprintf(stderr, "Could not parse number from line %i from file %s: \"%s\". Got %g.\n", file->lineno,
+                    file->name, line, out[i]);
+        }
+        i++;
+    }
+    free(line);
+    return ok;
+}
+
+static int gsto_load_data(jibal_gsto *workspace, gsto_file_t *file) { /* Combinations assigned to the file, all with any Z */
+    size_t next = 0; /* Index of the next combination in the file */
+    for(int Z1 = file->Z1_min; Z1 <= file->Z1_max && Z1 <= workspace->Z1_max; Z1++) {
+        for(int Z2 = file->Z2_min; Z2 <= file->Z2_max && Z2 <= workspace->Z2_max; Z2++) {
+            if(Z1 != JIBAL_ANY_Z && Z2 != JIBAL_ANY_Z && file != jibal_gsto_get_assigned_file(workspace, file->type, Z1, Z2)) {
+                continue;
             }
+            size_t i = jibal_gsto_file_get_data_index(file, Z1, Z2);
+            double *data = jibal_gsto_file_allocate_data(file, Z1, Z2);
+            if(!data || !gsto_read_values(file, i - next, data)) {
+                file->valid = FALSE;
+                return 0;
+            }
+            next = i + 1;
         }
     }
     return 1;
+}
+
+int jibal_gsto_load_binary_file(jibal_gsto *workspace, gsto_file_t *file) {
+    return gsto_load_data(workspace, file);
 }
 void jibal_gsto_fprint_header_property(FILE *f, gsto_header_type h, int val) {
     const jibal_option *properties;
@@ -475,83 +516,7 @@ double *jibal_gsto_file_allocate_data(gsto_file_t *file, int Z1, int Z2) {
 }
 
 int jibal_gsto_load_ascii_file(jibal_gsto *workspace, gsto_file_t *file) {
-    int Z1, Z2, previous_Z1=file->Z1_min, previous_Z2=file->Z2_min-1;
-    size_t skip, i;
-    char *line = NULL;
-    size_t line_size=0;
-    int actually_skipped=0;
-#ifdef DEBUG
-    fprintf(stderr, "Loading ascii data from file %s.\n", file->name);
-#endif
-
-    for (Z1 = file->Z1_min; Z1 <= file->Z1_max && Z1 <= workspace->Z1_max; Z1++) {
-        for (Z2 = file->Z2_min; Z2 <= file->Z2_max && Z2 <= workspace->Z2_max; Z2++) {
-            if (Z1 == JIBAL_ANY_Z || Z2 == JIBAL_ANY_Z || file == jibal_gsto_get_assigned_file(workspace, file->type, Z1, Z2)) {
-#ifdef DEBUG
-                fprintf(stderr, "File %s is assigned to Z1 = %i, Z2 = %i\n", file->name, Z1, Z2);
-#endif
-                /* This file is assigned to this Z1, Z2 combination, so we have to load the stopping in.
-                 * EXCEPTION: if either Z1 or Z2 is "ANY_Z" we ignore this whole skipping thing and just always load
-                 * in everything. */
-                if (Z1 == JIBAL_ANY_Z || Z2 == JIBAL_ANY_Z) {
-                    skip = 0;
-                } else {
-                    skip = file->xpoints * ((Z1 - previous_Z1) * (file->Z2_max - file->Z2_min + 1) +
-                                            (Z2 - previous_Z2 - 1)); /* Not sure if correct, but it works. */
-                }
-#ifdef DEBUG
-                fprintf(stderr, "Skipping %zu*(%i*%i+%i)=%zu lines.\n", file->xpoints, Z1-previous_Z1, file->Z1_max-file->Z2_min+1, Z2-previous_Z2-1, skip);
-                actually_skipped=0;
-#endif
-
-                while (skip--) {
-                    file->lineno++;
-                    if(getline(&line, &line_size, file->fp) <= 0)
-                        break;
-                    if(*line == '#') {
-                        skip++; /* Undoing skip-- */
-#ifdef DEBUG
-                        fprintf(stderr, "Comment on line %i: %s", file->lineno, line+1);
-#endif
-                    } 
-                    actually_skipped++;
-                }
-#ifdef DEBUG
-                fprintf(stderr, "actually skipped %i lines, we should be now at line %i\n", actually_skipped, file->lineno);
-#endif
-                double *data = jibal_gsto_file_allocate_data(file, Z1, Z2);
-                if(!data)
-                    return 0;
-                for(i = 0; i < file->xpoints; i++) {
-                    if(getline(&line, &line_size, file->fp) <= 0) {
-                        fprintf(stderr, "ERROR: File %s ended prematurely when reading Z1=%i Z2=%i stopping point=%zu/%zu"
-                                        ".\n", file->filename, Z1, Z2, i+1, file->xpoints);
-                        file->valid = FALSE;
-                        break;
-                    }
-                    file->lineno++;
-                    if(*line == '#') { /* This line is a comment. Ignore. */
-                        i--;
-                    } else {
-#ifdef DEBUG
-                        fprintf(stderr, "Loading stopping [%i][%i][%zu] from line %i.\n", Z1, Z2, i, file->lineno);
-#endif
-                        line[strcspn(line, "\r\n")] = 0;  /* Strip newlines */
-                        char *end;
-                        data[i] = strtod(line, &end);
-                        if(end != line+strlen(line)) {
-                            fprintf(stderr, "Could not parse number from line %i from file %s: \"%s\". Got %g.\n", file->lineno, file->name, line, data[i]);
-                        }
-                    }
-                }
-                previous_Z1=Z1;
-                previous_Z2=Z2;
-                
-            }
-        }
-    }
-    free(line);
-    return 1;
+    return gsto_load_data(workspace, file);
 }
 
 void jibal_gsto_file_calculate_ncombs(gsto_file_t *file) {
@@ -574,22 +539,13 @@ void jibal_gsto_file_calculate_ncombs(gsto_file_t *file) {
     file->n_comb = (file->Z1_max - file->Z1_min + 1) * (file->Z2_max - file->Z2_min + 1); /* Z1 and Z2 range */
 }
 
-int jibal_gsto_load(jibal_gsto *workspace, int headers_only, gsto_file_t *file) {
+static int gsto_read_headers(gsto_file_t *file) { /* From file->fp, stops after the empty line ending them */
     char *line = NULL;
     size_t line_size = 0;
     char *line_split;
     char *columns[3];
     char **col;
     int n_errors=0;
-    if (!file) {
-        return 0;
-    }
-    file->fp = fopen(file->filename, "rb");
-    if (!file->fp) {
-        fprintf(stderr, "Could not open file \"%s\".\n", file->filename);
-        file->valid = FALSE;
-        return 0;
-    }
     file->lineno = 0;
     /* parse headers, stop when end of headers found */
     while(getline(&line, &line_size, file->fp) > 0 && file->valid) {
@@ -688,32 +644,34 @@ int jibal_gsto_load(jibal_gsto *workspace, int headers_only, gsto_file_t *file) 
     }
 
     jibal_gsto_file_calculate_ncombs(file);
-    if(headers_only || file->valid == FALSE) {
+    return file->valid;
+}
+
+int jibal_gsto_load(jibal_gsto *workspace, int headers_only, gsto_file_t *file) {
+    if (!file) {
+        return 0;
+    }
+    file->fp = fopen(file->filename, "rb");
+    if (!file->fp) {
+        fprintf(stderr, "Could not open file \"%s\".\n", file->filename);
+        file->valid = FALSE;
+        return 0;
+    }
+    if(!gsto_read_headers(file) || headers_only) {
         fclose(file->fp);
         return file->valid;
     }
-
     jibal_gsto_file_free_data(file);
     file->data = calloc(file->n_comb, sizeof(double *));
-
     free(file->em);
     file->em = jibal_gsto_em_table(file);
-
     if(!file->em) {
         fprintf(stderr, "WARNING: Could not make E/m table for file %s\n", file->name);
         file->valid = FALSE;
         fclose(file->fp);
         return file->valid;
     }
-    switch (file->data_format) {
-        case GSTO_DF_DOUBLE:
-            jibal_gsto_load_binary_file(workspace, file);
-            break;
-        case GSTO_DF_ASCII:
-        default:
-            jibal_gsto_load_ascii_file(workspace, file);
-            break;
-    }
+    gsto_load_data(workspace, file);
     fclose(file->fp);
 #ifndef GSTO_DONT_CONVERT_TO_SI
     jibal_gsto_convert_file_to_SI(file);
@@ -761,13 +719,14 @@ void jibal_gsto_convert_file_to_SI(gsto_file_t *file) {
     }
 
     if(file->stounit == GSTO_STO_UNIT_EV15CM2) {
+        double factor = gsto_SI_factor(file, 0, 0);
         size_t i_comb;
         for (i_comb = 0; i_comb < file->n_comb; i_comb++) {
             double *data = file->data[i_comb];
             if (data) {
                 size_t i;
                 for (i = 0; i < file->xpoints; i++) {
-                    data[i] *= C_EV_TFU;
+                    data[i] *= factor;
                 }
             }
         }
@@ -783,9 +742,10 @@ void jibal_gsto_convert_file_to_SI(gsto_file_t *file) {
                 int i_comb=jibal_gsto_file_get_data_index(file, Z1, Z2);
                 double *data = file->data[i_comb];
                 if (data) {
+                    double factor = gsto_SI_factor(file, Z1, Z2);
                     size_t i;
                     for (i = 0; i < file->xpoints; i++) {
-                        data[i] *= jibal_stragg_bohr(Z1, Z2);
+                        data[i] *= factor;
                     }
                 }
             }
@@ -794,6 +754,67 @@ void jibal_gsto_convert_file_to_SI(gsto_file_t *file) {
     }
 
 }
+
+const gsto_file_t *jibal_gsto_favourite_file(const jibal_gsto *workspace, gsto_stopping_type type, int Z1, int Z2) {
+    if(!workspace || Z1 > workspace->Z1_max || Z2 > workspace->Z2_max) {
+        return NULL;
+    }
+    if(workspace->overrides) { /* As jibal_gsto_auto_assign(): overrides first */
+        const gsto_assignment *a;
+        for(a = workspace->overrides; a->file != NULL; a++) {
+            if(a->Z1 == Z1 && a->Z2 == Z2 && a->file->type == type && a->file->valid &&
+               jibal_gsto_file_has_combination(a->file, Z1, Z2)) {
+                return a->file;
+            }
+        }
+    }
+    for(size_t i = 0; i < workspace->n_files; i++) {
+        const gsto_file_t *file = &workspace->files[i];
+        if(file->type == type && file->valid && jibal_gsto_file_has_combination(file, Z1, Z2)) {
+            return file;
+        }
+    }
+    return NULL;
+}
+
+int jibal_gsto_file_read_combination(const gsto_file_t *file, int Z1, int Z2, double **em, double **data) {
+    if(!em || !data) {
+        return 0;
+    }
+    *em = NULL;
+    *data = NULL;
+    if(!file || !jibal_gsto_file_has_combination(file, Z1, Z2)) {
+        return 0;
+    }
+    gsto_file_t f; /* Read afresh as by jibal_gsto_load(), the shared file is not changed */
+    memset(&f, 0, sizeof(gsto_file_t));
+    f.valid = TRUE;
+    f.name = file->name;
+    f.filename = file->filename;
+    f.fp = fopen(f.filename, "rb");
+    if(!f.fp) {
+        return 0;
+    }
+    int ok = gsto_read_headers(&f) && f.xpoints > 0;
+    double *x = ok ? jibal_gsto_em_table(&f) : NULL;
+    double *y = x ? calloc(f.xpoints, sizeof(double)) : NULL;
+    ok = y && gsto_read_values(&f, jibal_gsto_file_get_data_index(&f, Z1, Z2), y);
+    fclose(f.fp);
+    free(f.source);
+    if(!ok) {
+        free(x);
+        free(y);
+        return 0;
+    }
+    double factor = gsto_SI_factor(&f, Z1, Z2);
+    for(size_t i = 0; i < f.xpoints; i++) {
+        y[i] *= factor;
+    }
+    *em = x;
+    *data = y;
+    return 1;
+}
+
 
 int jibal_gsto_load_all(jibal_gsto *workspace) { /* For every file, load combinations from file */
     size_t i;
