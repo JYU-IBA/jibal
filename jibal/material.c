@@ -96,6 +96,7 @@ jibal_material *jibal_material_create(jibal_element *elements, const char *formu
     for(a=formula; a < line_end; i_element++) {
 
         if(!parse_element(a, &b, &A, &name, &conc)) {
+            jibal_material_free(material);
             return NULL;
         }
 #ifdef DEBUG
@@ -104,8 +105,7 @@ jibal_material *jibal_material_create(jibal_element *elements, const char *formu
         jibal_element *element=jibal_element_copy(jibal_element_find(elements, name), A);
         free(name);
         if(!element) {
-            free(material->name);
-            free(material);
+            jibal_material_free(material);
             return NULL;
         }
 #ifdef DEBUG
