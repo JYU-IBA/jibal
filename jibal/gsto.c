@@ -1,8 +1,12 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <math.h>
 #include <assert.h>
+#include <locale.h>
 #include <jibal.h>
 #include <jibal_units.h>
 #include <jibal_phys.h>
@@ -16,6 +20,30 @@
 #include <sys/param.h>
 #endif
 #include "jibal_stragg.h"
+
+/* GSTO files always use '.' as the decimal separator, independent of locale. */
+#if defined(__APPLE__)
+#include <xlocale.h>
+#endif
+#if defined(_WIN32)
+static double gsto_strtod(const char *nptr, char **endptr) {
+    static _locale_t c_locale = NULL;
+    if (c_locale == NULL) {
+        c_locale = _create_locale(LC_NUMERIC, "C");
+    }
+    return c_locale != NULL ? _strtod_l(nptr, endptr, c_locale) : strtod(nptr, endptr);
+}
+#elif defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__)
+static double gsto_strtod(const char *nptr, char **endptr) {
+    static locale_t c_locale = (locale_t)0;
+    if (c_locale == (locale_t)0) {
+        c_locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    }
+    return c_locale != (locale_t)0 ? strtod_l(nptr, endptr, c_locale) : strtod(nptr, endptr);
+}
+#else
+#define gsto_strtod strtod
+#endif
 
 extern inline size_t jibal_gsto_table_get_index(const jibal_gsto *workspace, int Z1, int Z2);
 extern inline const double *jibal_gsto_file_get_data(const gsto_file_t *file, int Z1, int Z2);
@@ -217,7 +245,7 @@ static int gsto_read_values(gsto_file_t *file, size_t skip, double *out) { /* Sk
         }
         line[strcspn(line, "\r\n")] = 0;
         char *end;
-        out[i] = strtod(line, &end);
+        out[i] = gsto_strtod(line, &end);
         if(end != line + strlen(line)) {
             fprintf(stderr, "Could not parse number from line %i from file %s: \"%s\". Got %g.\n", file->lineno,
                     file->name, line, out[i]);
@@ -589,11 +617,11 @@ static int gsto_read_headers(gsto_file_t *file) { /* From file->fp, stops after 
                 file->xpoints = strtol(columns[1], NULL, 10);
                 break;
             case GSTO_HEADER_XMIN:
-                file->xmin = strtod(columns[1], NULL);
+                file->xmin = gsto_strtod(columns[1], NULL);
                 file->xmin_original = file->xmin;
                 break;
             case GSTO_HEADER_XMAX:
-                file->xmax = strtod(columns[1], NULL);
+                file->xmax = gsto_strtod(columns[1], NULL);
                 file->xmax_original = file->xmax;
                 break;
             case GSTO_HEADER_Z1:
