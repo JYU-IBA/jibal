@@ -15,8 +15,11 @@ jobs:
       with:
         path: jibal
 
-    - name: Install dependencies
-      run: sudo apt-get install -y libgsl28 libgsl-dev
+    - name: Cache and install dependencies
+      uses: awalsh128/cache-apt-pkgs-action@v1
+      with:
+        packages: libgsl28 libgsl-dev
+        version: 1.0
 
     - name: Configure
       run: cmake -B ${{ github.workspace }}/build_jibal -S ${{ github.workspace }}/jibal

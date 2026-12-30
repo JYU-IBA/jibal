@@ -33,10 +33,12 @@ jobs:
       with:
         path: jibal
 
-    - name: Install libraries and dependencies (ubuntu)
+    - name: Cache and install libraries and dependencies (ubuntu)
       if: matrix.os == 'ubuntu-latest'
-      run: |
-        sudo apt-get install -y libgsl28 libgsl-dev
+      uses: awalsh128/cache-apt-pkgs-action@v1
+      with:
+        packages: libgsl28 libgsl-dev
+        version: 1.0
 
     - name: Install libraries and dependencies using Homebrew (macos)
       if: matrix.os == 'macos-latest'
