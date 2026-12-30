@@ -3,7 +3,8 @@
 #include <iostream>
 extern "C" {
 #include <jibal.h>
-#include <jibal_masses.h>
+#include <jibal_elements.h>
+#include <jibal_isotopes.h>
 };
 
 int main() {

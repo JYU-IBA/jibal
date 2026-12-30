@@ -20,7 +20,8 @@
 #define JIBAL_KIN_H
 
 #include <jibal_units.h>
-#include <jibal_masses.h>
+#include <jibal_elements.h>
+#include <jibal_isotopes.h>
 
 double jibal_kin_rbs(double m1, double m2, double theta, char sign);
 double jibal_kin_erd(double m1, double m2, double theta);

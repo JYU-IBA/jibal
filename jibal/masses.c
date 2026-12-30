@@ -20,7 +20,8 @@
 #include <string.h>
 #include <inttypes.h>
 #include <ctype.h>
-#include <jibal_masses.h>
+#include <jibal_elements.h>
+#include <jibal_isotopes.h>
 #include <jibal_generic.h>
 #include <assert.h>
 #include "win_compat.h"

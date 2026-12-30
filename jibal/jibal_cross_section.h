@@ -19,7 +19,8 @@
 #ifndef _JIBAL_CROSS_SECTION_H_
 #define _JIBAL_CROSS_SECTION_H_
 
-#include <jibal_masses.h>
+#include <jibal_elements.h>
+#include <jibal_isotopes.h>
 #include <jibal_option.h>
 
 typedef enum {

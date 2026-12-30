@@ -2,7 +2,8 @@
 #define _JIBAL_MATERIAL_H_
 
 #include <stdio.h>
-#include <jibal_masses.h>
+#include <jibal_elements.h>
+#include <jibal_isotopes.h>
 
 typedef struct jibal_material {
     char *name;

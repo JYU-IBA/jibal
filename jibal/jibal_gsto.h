@@ -19,7 +19,8 @@
 #define JIBAL_GSTO_H
 
 #include <stdio.h>
-#include <jibal_masses.h>
+#include <jibal_elements.h>
+#include <jibal_isotopes.h>
 #include <jibal_option.h>
 
 #define GSTO_STR_NONE JIBAL_OPTION_STR_NONE
@@ -207,7 +208,8 @@ typedef struct jibal_gsto {
     int extrapolate; /* boolean */
 } jibal_gsto;
 
-#include <jibal_masses.h>
+#include <jibal_elements.h>
+#include <jibal_isotopes.h>
 #include <jibal_material.h>
 #include <jibal_layer.h>
 
