@@ -19,7 +19,8 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include <jibal_masses.h>
+#include <jibal_elements.h>
+#include <jibal_isotopes.h>
 #include <jibal_gsto.h>
 #include <jibal_material.h>
 

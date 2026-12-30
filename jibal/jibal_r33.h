@@ -15,7 +15,8 @@
 #ifndef JABS_R33_H
 #define JABS_R33_H
 
-#include <jibal_masses.h>
+#include <jibal_elements.h>
+#include <jibal_isotopes.h>
 
 #define R33_INITIAL_ALLOC 128 /* Allocate memory this many data points, more memory will be allocated as is necessary */
 
